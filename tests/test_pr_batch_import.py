@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from src.pr_batch_import import (
-    parse_pr_batch, batch_digest, batch_warnings, insert_pr_batch, MAX_ROWS,
+    parse_pr_batch, batch_digest, batch_warnings, insert_pr_batch, MAX_ROWS, MAX_CHARACTERS,
 )
 
 TODAY = date(2026, 11, 9)
@@ -164,14 +164,34 @@ def test_retry_does_not_write_any_delivery(monkeypatch):
     conn.transaction.assert_called_once()
 
 
-def test_manage_pr_batch_is_first_always_visible_and_limited_to_300_characters():
+def test_manage_pr_batch_is_first_always_visible_and_uses_shared_character_limit():
     from pathlib import Path
     app=(Path(__file__).resolve().parents[1]/"app.py").read_text(encoding="utf-8")
     section=app.split("def render_hand_deliveries():",1)[1].split('st.markdown("**Entregas reales registradas**")',1)[0]
     assert 'st.markdown("**Importación múltiple de PR**")' in section
     assert 'with st.expander("Importación múltiple de PR"' not in section
     assert section.index('st.markdown("**Importación múltiple de PR**")') < section.index('with st.form("pr_add_delivery"')
-    assert 'height=110,max_chars=300,key="pr_batch_input"' in section
+    assert 'height=110,max_chars=MAX_CHARACTERS,key="pr_batch_input"' in section
     assert 'with st.expander("Registro unitario de PR",expanded=False):' in section
     assert 'st.button("Confirmar e importar lote"' in section
     assert 'st.form_submit_button("Añadir entrega"' in section
+
+
+def test_fifty_pr_batch_preview_and_atomic_write(monkeypatch):
+    payload = ";".join(f"{772700+i};150;06/11/2026;8579" for i in range(50))
+    assert 300 < len(payload) <= MAX_CHARACTERS
+    records = parse_pr_batch(payload, today=TODAY)
+    assert len(records) == 50
+    assert records[0] == ("772700", Decimal("150"), date(2026, 11, 6), "8579")
+    assert records[-1] == ("772749", Decimal("150"), date(2026, 11, 6), "8579")
+    assert len(batch_warnings(records, [], {})) == 50
+    conn, cursor = _mock_connection(monkeypatch, inserted=True)
+    user = {"is_logged_in": True, "email_verified": True, "email": "allowed@example.com"}
+    result = insert_pr_batch("fake", user, "allowed@example.com", records,
+                             expected_digest=batch_digest(records), today=TODAY)
+    assert result == {"inserted": True, "count": 50, "batch_id": 41}
+    conn.transaction.assert_called_once()
+    cursor.executemany.assert_called_once()
+    assert cursor.executemany.call_args.args[1] == [
+        (*record, "allowed@example.com", 41) for record in records
+    ]

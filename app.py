@@ -26,7 +26,7 @@ from src.sc_csv_export import sc_overview_csv
 from src.bulk_sc import MY_SC_GROUP_ID, is_bulk_admin, write_bulk
 from src.pr_hand_deliveries import (write_hand_delivery, normalize_pr, normalize_quantity,
                                     normalize_delivery_date, normalize_nbi, duplicate_warning)
-from src.pr_batch_import import parse_pr_batch, batch_digest, batch_warnings, insert_pr_batch
+from src.pr_batch_import import parse_pr_batch, batch_digest, batch_warnings, insert_pr_batch, MAX_CHARACTERS
 from src.pr_traceability import PR_RELATIONS_SQL, resolve_pr_relations
 from src.pr_lookup import PR_LOOKUP_SQL, PR_LOOKUP_BATCH_SQL, resolve_pr
 from src.lookup_batch import (parse_identifiers, ordered_sc_rows,
@@ -1041,7 +1041,7 @@ with tab5:
             bulk_text=st.text_area(
                 "Lista de entregas",
                 placeholder="769071;3;06/11/2026;8579;769072;20;06/11/2026;8579",
-                height=110,max_chars=300,key="pr_batch_input",
+                height=110,max_chars=MAX_CHARACTERS,key="pr_batch_input",
             )
             if st.button("Validar y ver vista previa",key="pr_batch_validate"):
                 try:
