@@ -1,13 +1,15 @@
-"""Read-only enrichment of hand-delivered PRs from the selected ERP snapshot.
+"""Read-only enrichment from current ERP or retained verified lineage.
 
-No historical description is stored: the current snapshot is authoritative.
+The current primary source is authoritative.
 Every PR resolves to exactly one verified PO/SC path or receives a diagnostic.
 """
 
 PR_RELATIONS_SQL = """
 SELECT pr_no,po_no,po_pos,company,sc_no,sc_pos,
-       allocation_status,description,project,supplier_name,name_count
-FROM planning.v_pr_delivery_relations
+       allocation_status,description,project,supplier_name,name_count,
+       to_jsonb(v)->>'lineage_note' AS lineage_note,
+       to_jsonb(v)->>'lineage_error' AS lineage_error
+FROM planning.v_pr_delivery_relations v
 WHERE snapshot_id=%s AND pr_no=ANY(%s)
 ORDER BY pr_no,po_no,po_pos
 """
@@ -30,6 +32,8 @@ def resolve_pr_relations(pr_numbers, relations):
         reason = None
         if not matches:
             reason = "PR no encontrado en el snapshot vigente"
+        elif any(r.get("lineage_error") for r in matches):
+            reason = next(r["lineage_error"] for r in matches if r.get("lineage_error"))
         else:
             po = {(r["po_no"], r["po_pos"]) for r in matches}
             sc = {(r["company"],r["sc_no"],r["sc_pos"]) for r in matches
@@ -38,7 +42,7 @@ def resolve_pr_relations(pr_numbers, relations):
                 reason = "PR asociado a varias posiciones PO"
             elif any(r.get("company") is None for r in matches):
                 reason = "Pedido no encontrado en el snapshot vigente"
-            elif len(sc) != 1:
+            elif len(sc) != 1 or any(r.get("sc_no") is None or r.get("sc_pos") is None for r in matches):
                 reason = ("PR asociado a varias posiciones SC" if len(sc)>1
                           else "Sin vínculo SC/PO en el snapshot vigente")
             elif any(r.get("allocation_status") != "verified" for r in matches):
@@ -60,6 +64,6 @@ def resolve_pr_relations(pr_numbers, relations):
                 "Proyecto": row["project"].strip(),
                 "Pedido/pos": f"{row['po_no']}/{row['po_pos']}",
                 "Proveedor": row["supplier_name"].strip(),
-                "Observaciones": "",
+                "Observaciones": row.get("lineage_note") or "",
             }
     return result

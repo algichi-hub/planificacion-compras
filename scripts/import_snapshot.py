@@ -15,7 +15,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from src.normalize import iter_source,decimal_es,date_es,is_real_po,indexed
 from src.reconcile import parse_sc,parse_receipt,parse_incident,summarize_sc,summarize_po
 from scripts.build_sc_workflow import classify
-from src.pr_approval_import import import_approval_dates
+from src.pr_approval_import import import_approval_dates, parse_totales
+from src.pr_lineage_import import import_pr_lineage
 from scripts.prepare_input_zip import prepare_inputs, InputArchiveError
 from src.import_history import log_event
 
@@ -324,6 +325,8 @@ def run_import(args):
                         cur,sid,extra_path,date.fromisoformat(snapshot_date),
                         hashes["RecepcionesTotales.csv"])
                     print("Fourth-source PR reconciliation:",dict(approval_counts),flush=True)
+                else:
+                    import_pr_lineage(cur,sid,date.fromisoformat(snapshot_date))
                 print("[5/5] Finalizing transaction...",flush=True)
         log_event(root, "SNAPSHOT_VALIDATED", snapshot_id=sid, snapshot_date=snapshot_date,
                   source_count=len(hashes), positions=classified_count,
@@ -334,6 +337,24 @@ def run_import(args):
         print("Snapshot validated with SC workflow computed. Latest validated snapshot is shown by default; inspect audit.import_issues before trusting results.")
     return sid
 
+def enrich_existing_pr(snapshot_id, path):
+    """Explicit, hash-verified repair of lineage only, without snapshot reimport."""
+    dsn=os.environ.get("COMPRAS_DATABASE_URL")
+    if not dsn:
+        raise SystemExit("Set COMPRAS_DATABASE_URL outside the repository")
+    with psycopg.connect(dsn) as db:
+        with db.transaction(), db.cursor() as cur:
+            cur.execute("""SELECT id,snapshot_date,source_hashes->>'RecepcionesTotales.csv'
+                           FROM audit.snapshots WHERE state='validated'
+                           ORDER BY snapshot_date DESC,id DESC LIMIT 1 FOR SHARE""")
+            row=cur.fetchone()
+            if row is None or row[0]!=snapshot_id or row[2]!=sha256(path):
+                raise ValueError("Latest validated snapshot and original CSV hash must match")
+            count=import_pr_lineage(cur,snapshot_id,row[1],parse_totales(path))
+        print(f"PR lineage refreshed: {count} observations for snapshot #{snapshot_id}")
+    return count
+
+
 def build_parser():
     ap=argparse.ArgumentParser()
     ap.add_argument("--date",help="Snapshot date YYYY-MM-DD (default: ZIP creation date)")
@@ -343,6 +364,8 @@ def build_parser():
                            help="Include SC approved on or after this date")
     selection.add_argument("--period",type=int,metavar="DAYS",
                            help="Include SC approved during the last DAYS from system today")
+    ap.add_argument("--enrich-pr",type=int,metavar="SNAPSHOT_ID",
+                    help="Repair lineage only using original RecepcionesTotales.csv in --input")
     ap.add_argument("--no-progress",action="store_true",help="Disable progress bars")
     return ap
 
@@ -350,7 +373,10 @@ def build_parser():
 if __name__=="__main__":
     args=build_parser().parse_args()
     try:
-        run_import(args)
+        if args.enrich_pr is not None:
+            enrich_existing_pr(args.enrich_pr,Path(args.input)/"RecepcionesTotales.csv")
+        else:
+            run_import(args)
     except BaseException as exc:
         if not isinstance(exc, KeyboardInterrupt):
             log_event(args.input, "SNAPSHOT_FAILED",

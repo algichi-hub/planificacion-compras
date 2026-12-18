@@ -1,4 +1,4 @@
-"""Optional fourth CSV: only F_PEND_RETIRAR as PR approval date.
+"""Fourth CSV: F_PEND_RETIRAR approval date and descriptive PR lineage.
 
 Core receipt quantities and original SC workflow always remain authoritative.
 """
@@ -6,6 +6,7 @@ import csv
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+from src.pr_lineage_import import import_pr_lineage
 
 HEADER = ('RECEPCIÓN','ORDEN','POSICIÓN','REAC','SECUENCIA','PROYECTO',
     'NOMBRE_PROVEEDOR','ARTICULO','DESCRIPCION','CANTIDAD','C_RECHAZADA',
@@ -134,8 +135,11 @@ def import_approval_dates(cur, snapshot_id, path, snapshot_day, source_hash):
     cur.execute(
         'SELECT receipt_no,po_no,po_pos,receipt_date FROM core.receipts WHERE snapshot_id=%s',
         (snapshot_id,))
+    primary=cur.fetchall()
+    parsed=list(parse_totales(path))
     accepted,conflicts,counts,issues=reconcile_totales(
-        parse_totales(path),cur.fetchall(),snapshot_day)
+        parsed,primary,snapshot_day)
+    counts["lineage_records"]=import_pr_lineage(cur,snapshot_id,snapshot_day,parsed)
     # The fourth file is optional for older imports but, when supplied, has
     # fully auditable key coverage; no inferred quantities or receipt updates.
     cur.executemany(

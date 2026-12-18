@@ -125,3 +125,34 @@ Get-Content .\\logs\\planificacion-compras.log -Wait -Tail 10
 El primer comando muestra las últimas 30 líneas y el segundo las sigue
 en directo. El log del gestor confirma **solo la preparación de entrada**;
 no certifica la conciliación ni sustituye las tablas de auditoría Neon.
+
+## Trazabilidad ERP de entregas manuales
+
+La migración `021_pr_erp_lineage.sql` añade un registro descriptivo por PR,
+independiente de la eliminación de snapshots. El importador mantiene como fuente
+principal `Recepciones_Sevilla.csv`. Si un PR no existe allí, contrasta sus
+claves de `RecepcionesTotales.csv` con las posiciones PO/SC del mismo snapshot.
+No crea recepciones ni modifica cantidades, aprobaciones o entregas manuales.
+Los conflictos quedan diagnosticados y no se muestran como relaciones válidas.
+Un PR ausente en una carga posterior conserva su última trazabilidad verificada.
+
+Antes de ejecutar el importador actualizado, aplicar las migraciones con la
+conexión de administración correspondiente:
+
+```powershell
+python scripts/apply_migrations.py
+```
+
+Para reparar la trazabilidad del último snapshot ya validado, sin crear otro
+snapshot, utilizar el CSV original de ese snapshot en `entrada`:
+
+```powershell
+python scripts/import_snapshot.py --input entrada --enrich-pr 31
+```
+
+El comando comprueba el identificador vigente y el SHA-256 del CSV original,
+actualiza exclusivamente el registro de trazabilidad y es idempotente.
+Las ejecuciones ordinarias con ZIP idéntico siguen omitiendo la importación.
+El frontend utiliza la vista existente y muestra la procedencia en Observaciones,
+sin consultas periódicas adicionales. El ámbito es Manage PR y no cambia la
+fuente de recepciones usada en Seguimiento SC/PR para calcular cantidades.
